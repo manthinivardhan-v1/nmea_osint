@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NMEA Track Mapper</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root{
+    --bg:#0e1116; --panel:#161b22; --panel2:#1c232d; --line:#2a3441;
+    --fg:#e6edf3; --dim:#8b98a5; --accent:#4c9aff; --good:#3fb950; --warn:#d29922; --bad:#f85149;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{display:flex;background:var(--bg);color:var(--fg);
+       font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  #side{width:360px;min-width:360px;height:100vh;overflow-y:auto;background:var(--panel);
+        border-right:1px solid var(--line);display:flex;flex-direction:column}
+  #main{flex:1;display:flex;flex-direction:column;min-width:0}
+  #map{flex:1;background:#0b0e13}
+  h1{font-size:15px;margin:0;letter-spacing:.3px}
+  header{padding:14px 16px;border-bottom:1px solid var(--line)}
+  header p{margin:4px 0 0;color:var(--dim);font-size:11px}
+  section{padding:12px 16px;border-bottom:1px solid var(--line)}
+  .lbl{font-size:10px;text-transform:uppercase;letter-spacing:.8px;color:var(--dim);margin-bottom:8px}
+  #drop{border:1.5px dashed var(--line);border-radius:8px;padding:18px;text-align:center;
+        color:var(--dim);cursor:pointer;transition:.15s}
+  #drop:hover,#drop.over{border-color:var(--accent);color:var(--fg);background:var(--panel2)}
+  button{background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:6px;
+         padding:6px 10px;font-size:12px;cursor:pointer}
+  button:hover{border-color:var(--accent)}
+  button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .row{display:flex;gap:6px;flex-wrap:wrap}
+  .stats{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);
+         border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  .stat{background:var(--panel);padding:8px 10px}
+  .stat b{display:block;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
+  .stat span{font-size:10px;color:var(--dim);text-transform:uppercase;letter-spacing:.5px}
+  table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:11px}
+  th{position:sticky;top:0;background:var(--panel2);text-align:right;padding:5px 6px;
+     color:var(--dim);font-weight:500;font-size:10px;text-transform:uppercase}
+  th:first-child,td:first-child{text-align:left}
+  td{padding:4px 6px;text-align:right;border-top:1px solid var(--line)}
+  tbody tr{cursor:pointer}
+  tbody tr:hover,tbody tr.sel{background:var(--panel2)}
+  #tblwrap{max-height:280px;overflow:auto}
+  #chart{width:100%;height:110px;display:block;background:var(--panel2);border-radius:6px;cursor:crosshair}
+  input[type=range]{width:100%}
+  .legend{display:flex;align-items:center;gap:6px;font-size:10px;color:var(--dim);margin-top:6px}
+  .bar{flex:1;height:8px;border-radius:4px;
+       background:linear-gradient(90deg,#3fb950,#d29922,#f85149)}
+  .leaflet-container{background:#0b0e13}
+  .leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--panel);color:var(--fg)}
+  .leaflet-popup-content{font:12px/1.5 ui-monospace,Menlo,monospace}
+  #bar{padding:6px 12px;background:var(--panel);border-bottom:1px solid var(--line);
+       display:flex;gap:8px;align-items:center;font-size:11px;color:var(--dim)}
+  .chips{display:flex;flex-wrap:wrap;gap:5px}
+  .chip{background:var(--panel2);border:1px solid var(--line);border-radius:20px;
+        padding:4px 9px;font-size:11px;cursor:pointer;user-select:none;white-space:nowrap}
+  .chip:hover{border-color:var(--accent)}
+  .chip.on{background:#173a63;border-color:var(--accent);color:#fff}
+  #poilist{max-height:240px;overflow:auto;margin-top:8px}
+  .poi{display:flex;gap:8px;align-items:baseline;padding:5px 6px;border-top:1px solid var(--line);
+       cursor:pointer;font-size:11px}
+  .poi:hover{background:var(--panel2)}
+  .poi .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg)}
+  .poi .ds{color:var(--dim);font-variant-numeric:tabular-nums}
+  .pin{display:flex;align-items:center;justify-content:center;width:22px;height:22px;
+       border-radius:50%;border:1.5px solid #fff;font-size:12px;
+       box-shadow:0 1px 4px rgba(0,0,0,.6)}
+  select{background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:5px 8px}
+  .warnbox{background:#3d2b12;border:1px solid #6b4a15;color:#f0c674;padding:8px 10px;
+           border-radius:6px;font-size:11px;margin-top:8px}
+</style>
+</head>
+<body>
+<div id="side">
+  <header>
+    <h1>NMEA Track Mapper</h1>
+    <p>Parse GGA / RMC / GLL fixes &rarr; map, measure, find deviation</p>
+  </header>
+
+  <section>
+    <div id="drop">Drop a <b>.nmea / .log / .txt</b> file here<br><span style="font-size:11px">or click to browse</span></div>
+    <input type="file" id="file" accept=".nmea,.log,.txt,.gps,.csv" hidden>
+    <div class="row" style="margin-top:8px">
+      <button id="sample">Load sample.nmea</button>
+      <button id="paste">Paste text…</button>
+    </div>
+    <div id="parsewarn"></div>
+  </section>
+
+  <section>
+    <div class="lbl">Track statistics</div>
+    <div class="stats" id="stats"></div>
+  </section>
+
+  <section>
+    <div class="lbl">Deviation from <select id="basemode" style="font-size:10px;padding:2px 4px">
+      <option value="chord">start→end straight line</option>
+      <option value="fit">best-fit (least squares) line</option>
+      <option value="smooth">smoothed track (moving avg)</option>
+    </select></div>
+    <canvas id="chart"></canvas>
+    <div class="legend"><span id="lgmin">0 m</span><div class="bar"></div><span id="lgmax">– m</span></div>
+    <div class="row" style="margin-top:10px">
+      <button id="tLine" class="on">Track line</button>
+      <button id="tPts" class="on">Points</button>
+      <button id="tBase" class="on">Baseline</button>
+      <button id="tDevLines">Deviation rays</button>
+      <button id="tLabels">Labels</button>
+      <button id="findstops">⏹ Find stops</button>
+    </div>
+    <div id="stoplist"></div>
+    <div style="margin-top:10px">
+      <div class="lbl" style="margin-bottom:4px">Flag points deviating more than <b id="thrv">–</b></div>
+      <input type="range" id="thr" min="0" max="100" value="60">
+    </div>
+  </section>
+
+  <section>
+    <div class="lbl">Nearby places <span style="text-transform:none;letter-spacing:0">(OpenStreetMap)</span></div>
+    <div class="chips" id="cats"></div>
+    <div style="margin-top:10px" class="row">
+      <select id="poiscope" style="font-size:11px;flex:1">
+        <option value="track">Along whole track</option>
+        <option value="sel">Around selected fix</option>
+        <option value="view">In current map view</option>
+      </select>
+      <button id="poigo">Search</button>
+      <button id="poiclr">Clear</button>
+    </div>
+    <div style="margin-top:8px">
+      <div class="lbl" style="margin-bottom:4px">Radius <b id="radv">300 m</b></div>
+      <input type="range" id="rad" min="50" max="2000" step="50" value="300">
+    </div>
+    <div id="poistat" style="color:var(--dim);font-size:11px;margin-top:8px">Pick categories, then Search.</div>
+    <div id="poilist"></div>
+  </section>
+
+  <section style="padding:0">
+    <div class="lbl" style="padding:12px 16px 6px">Fix list (<span id="npts">0</span>)</div>
+    <div id="tblwrap"><table>
+      <thead><tr><th>#</th><th>Time</th><th>Lat</th><th>Lon</th><th>Dev (m)</th><th>Spd</th></tr></thead>
+      <tbody id="tbody"></tbody>
+    </table></div>
+  </section>
+
+  <section>
+    <div class="row">
+      <button id="expCsv">Export CSV</button>
+      <button id="expGeo">Export GeoJSON</button>
+      <button id="expGpx">Export GPX</button>
+      <button id="fit">Zoom to track</button>
+    </div>
+  </section>
+</div>
+
+<div id="main">
+  <div id="bar">
+    <span>Basemap</span>
+    <select id="tiles">
+      <option value="dark">Carto Dark</option>
+      <option value="osm">OpenStreetMap</option>
+      <option value="light">Carto Light</option>
+      <option value="sat">Esri Satellite</option>
+      <option value="topo">OpenTopoMap</option>
+    </select>
+    <span id="hint" style="margin-left:auto"></span>
+  </div>
+  <div id="map"></div>
+</div>
+
+<script>
+/* ---------- NMEA parsing ---------- */
+function nmeaDeg(v, hemi){            // ddmm.mmmm / dddmm.mmmm -> signed decimal degrees
+  if(!v) return null;
+  const dotless = v.indexOf('.') < 0 ? v + '.' : v;
+  const dot = dotless.indexOf('.');
+  const deg = parseFloat(dotless.slice(0, dot - 2));
+  const min = parseFloat(dotless.slice(dot - 2));
+  if(!isFinite(deg) || !isFinite(min)) return null;
+  let d = deg + min / 60;
+  if(hemi === 'S' || hemi === 'W') d = -d;
+  return d;
+}
+function checksumOk(line){
+  const i = line.indexOf('*');
+  if(i < 0) return true;                       // no checksum supplied -> accept
+  let c = 0;
+  for(let k = 1; k < i; k++) c ^= line.charCodeAt(k);
+  return c === parseInt(line.slice(i + 1, i + 3), 16);
+}
+function hms(t){ return t && t.length >= 6 ? t.slice(0,2)+':'+t.slice(2,4)+':'+t.slice(4,6) : ''; }
+
+function parseNMEA(text){
+  const pts = [], bad = [];
+  let seen = 0;
+  for(let raw of text.split(/\r?\n/)){
+    raw = raw.trim();
+    if(!raw.startsWith('$') && !raw.startsWith('!')) continue;
+    seen++;
+    const type = raw.slice(3, 6).toUpperCase();      // skip talker id (GP/GN/GL/GA…)
+    if(!['GGA','RMC','GLL'].includes(type)) continue;
+    if(!checksumOk(raw)){ bad.push(raw); continue; }
+    const f = raw.replace(/\*.*$/, '').split(',');
+    let lat, lon, time, spd = null, crs = null, alt = null, fix = null, sats = null, hdop = null;
+    if(type === 'GGA'){
+      if(f[6] === '0' || f[6] === '' ) continue;     // invalid fix
+      time = f[1]; lat = nmeaDeg(f[2], f[3]); lon = nmeaDeg(f[4], f[5]);
+      fix = f[6]; sats = +f[7] || null; hdop = parseFloat(f[8]); alt = parseFloat(f[9]);
+    } else if(type === 'RMC'){
+      if(f[2] !== 'A') continue;
+      time = f[1]; lat = nmeaDeg(f[3], f[4]); lon = nmeaDeg(f[5], f[6]);
+      spd = parseFloat(f[7]); crs = parseFloat(f[8]);
+    } else {                                          // GLL
+      if(f[6] && f[6] !== 'A') continue;
+      lat = nmeaDeg(f[1], f[2]); lon = nmeaDeg(f[3], f[4]); time = f[5];
+    }
+    if(lat == null || lon == null || !isFinite(lat) || !isFinite(lon)) continue;
+    if(Math.abs(lat) > 90 || Math.abs(lon) > 180) continue;
+    pts.push({lat, lon, time: time || '', spd, crs, alt, fix, sats, hdop, type});
+  }
+  // merge duplicate timestamps coming from GGA+RMC of the same epoch
+  const merged = [];
+  for(const p of pts){
+    const last = merged[merged.length - 1];
+    if(last && p.time && last.time === p.time &&
+       Math.abs(last.lat - p.lat) < 1e-7 && Math.abs(last.lon - p.lon) < 1e-7){
+      for(const k of ['spd','crs','alt','fix','sats','hdop'])
+        if(last[k] == null && p[k] != null) last[k] = p[k];
+      continue;
+    }
+    merged.push(p);
+  }
+  return {pts: merged, sentences: seen, bad: bad.length};
+}
+
+/* ---------- geometry (local ENU metres) ---------- */
+const R = 6371008.8;
+function project(pts){
+  const lat0 = pts.reduce((s,p)=>s+p.lat,0)/pts.length * Math.PI/180;
+  const lon0 = pts.reduce((s,p)=>s+p.lon,0)/pts.length;
+  const kx = R * Math.cos(lat0) * Math.PI/180, ky = R * Math.PI/180;
+  return pts.map(p => ({x: (p.lon - lon0) * kx, y: p.lat * ky}));
+}
+function haversine(a, b){
+  const t = Math.PI/180, dφ = (b.lat-a.lat)*t, dλ = (b.lon-a.lon)*t;
+  const s = Math.sin(dφ/2)**2 + Math.cos(a.lat*t)*Math.cos(b.lat*t)*Math.sin(dλ/2)**2;
+  return 2*R*Math.asin(Math.min(1, Math.sqrt(s)));
+}
+
+/* Signed perpendicular distance of each point to a reference geometry.
+   Returns {dev:[], foot:[{lat,lon}]}  (foot = closest point on the reference) */
+function deviations(pts, mode){
+  const xy = project(pts), n = xy.length;
+  const inv = (x, y) => {                       // metres -> lat/lon (inverse of project)
+    const lat0 = pts.reduce((s,p)=>s+p.lat,0)/pts.length * Math.PI/180;
+    const lon0 = pts.reduce((s,p)=>s+p.lon,0)/pts.length;
+    return {lat: y / (R*Math.PI/180), lon: lon0 + x / (R*Math.cos(lat0)*Math.PI/180)};
+  };
+  if(mode === 'smooth'){
+    const w = Math.max(2, Math.round(n/25)), dev = [], foot = [];
+    for(let i=0;i<n;i++){
+      let sx=0, sy=0, c=0;
+      for(let j=Math.max(0,i-w); j<=Math.min(n-1,i+w); j++){ sx+=xy[j].x; sy+=xy[j].y; c++; }
+      const mx=sx/c, my=sy/c;
+      const d = Math.hypot(xy[i].x-mx, xy[i].y-my);
+      dev.push(d); foot.push(inv(mx,my));
+    }
+    return {dev, foot, ref: xy.map((_,i)=>foot[i])};
+  }
+  let ax, ay, ux, uy;                            // line point + unit direction
+  if(mode === 'fit'){
+    const mx = xy.reduce((s,p)=>s+p.x,0)/n, my = xy.reduce((s,p)=>s+p.y,0)/n;
+    let sxx=0, syy=0, sxy=0;
+    for(const p of xy){ const dx=p.x-mx, dy=p.y-my; sxx+=dx*dx; syy+=dy*dy; sxy+=dx*dy; }
+    const θ = 0.5 * Math.atan2(2*sxy, sxx - syy);      // principal axis
+    ax=mx; ay=my; ux=Math.cos(θ); uy=Math.sin(θ);
+  } else {
+    ax=xy[0].x; ay=xy[0].y;
+    const dx=xy[n-1].x-ax, dy=xy[n-1].y-ay, L=Math.hypot(dx,dy)||1;
+    ux=dx/L; uy=dy/L;
+  }
+  const dev=[], foot=[], ts=[];
+  for(const p of xy){
+    const t = (p.x-ax)*ux + (p.y-ay)*uy;
+    const fx = ax + ux*t, fy = ay + uy*t;
+    dev.push((p.x-ax)*(-uy) + (p.y-ay)*ux);      // signed cross-track
+    foot.push(inv(fx, fy)); ts.push(t);
+  }
+  const lo = Math.min(...ts), hi = Math.max(...ts);
+  return {dev, foot, ref: [inv(ax+ux*lo, ay+uy*lo), inv(ax+ux*hi, ay+uy*hi)]};
+}
+
+/* ---------- map ---------- */
+const TILES = {
+  dark:  ['https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png','© OpenStreetMap © CARTO'],
+  light: ['https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png','© OpenStreetMap © CARTO'],
+  osm:   ['https://tile.openstreetmap.org/{z}/{x}/{y}.png','© OpenStreetMap'],
+  sat:   ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}','© Esri'],
+  topo:  ['https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png','© OpenTopoMap']
+};
+const map = L.map('map', {zoomControl:true, preferCanvas:true}).setView([20,0], 2);
+L.control.scale({imperial:false}).addTo(map);
+let tileLayer = null;
+function setTiles(k){
+  if(tileLayer) map.removeLayer(tileLayer);
+  tileLayer = L.tileLayer(TILES[k][0], {maxZoom:19, attribution:TILES[k][1]}).addTo(map);
+}
+setTiles('dark');
+document.getElementById('tiles').onchange = e => setTiles(e.target.value);
+
+const gTrack = L.layerGroup().addTo(map);
+const gPts   = L.layerGroup().addTo(map);
+const gBase  = L.layerGroup().addTo(map);
+const gRays  = L.layerGroup();
+const gLabels= L.layerGroup();
+
+/* ---------- state ---------- */
+let PTS = [], DEV = [], FOOT = [], REF = [], MARKERS = [], SEL = -1, THR = 0;
+
+function devColor(a, max){
+  const t = max > 0 ? Math.min(1, a / max) : 0;
+  const stops = [[63,185,80],[210,153,34],[248,81,73]];
+  const i = t < .5 ? 0 : 1, f = t < .5 ? t*2 : (t-.5)*2;
+  const c = stops[i].map((v,k)=>Math.round(v + (stops[i+1][k]-v)*f));
+  return `rgb(${c.join(',')})`;
+}
+const fmt = (v,d=2) => v==null||!isFinite(v) ? '–' : v.toFixed(d);
+
+function render(){
+  [gTrack,gPts,gBase,gRays,gLabels].forEach(g=>g.clearLayers());
+  MARKERS = [];
+  if(!PTS.length) return;
+
+  const latlngs = PTS.map(p=>[p.lat,p.lon]);
+  const maxDev = Math.max(...DEV.map(Math.abs), 1e-9);
+
+  L.polyline(latlngs, {color:'#4c9aff', weight:2.5, opacity:.85}).addTo(gTrack);
+
+  if(REF.length === 2)
+    L.polyline([[REF[0].lat,REF[0].lon],[REF[1].lat,REF[1].lon]],
+      {color:'#8b98a5', weight:2, dashArray:'7 6', opacity:.9}).addTo(gBase);
+  else if(REF.length)
+    L.polyline(REF.map(p=>[p.lat,p.lon]), {color:'#8b98a5',weight:2,dashArray:'7 6',opacity:.9}).addTo(gBase);
+
+  PTS.forEach((p,i)=>{
+    const a = Math.abs(DEV[i]), flagged = a >= THR;
+    const m = L.circleMarker([p.lat,p.lon], {
+      radius: flagged ? 6 : 4, color: flagged ? '#fff' : devColor(a,maxDev),
+      weight: flagged ? 2 : 1, fillColor: devColor(a,maxDev), fillOpacity:.9
+    }).addTo(gPts);
+    m.bindPopup(
+      `<b>Fix #${i+1}</b> ${p.type}<br>`+
+      `time  ${hms(p.time)||'–'}<br>`+
+      `lat   ${p.lat.toFixed(6)}<br>lon   ${p.lon.toFixed(6)}<br>`+
+      `dev   ${DEV[i]>=0?'+':''}${fmt(DEV[i])} m<br>`+
+      `speed ${fmt(p.spd,1)} kn${p.crs!=null?'  crs '+fmt(p.crs,1)+'°':''}<br>`+
+      (p.alt!=null&&isFinite(p.alt)?`alt   ${fmt(p.alt,1)} m<br>`:'')+
+      (p.hdop!=null&&isFinite(p.hdop)?`hdop  ${fmt(p.hdop,1)}  sats ${p.sats??'–'}`:''));
+    m.on('click', ()=>select(i));
+    MARKERS.push(m);
+    L.polyline([[p.lat,p.lon],[FOOT[i].lat,FOOT[i].lon]],
+      {color:devColor(a,maxDev), weight:1, opacity:.6}).addTo(gRays);
+    L.marker([p.lat,p.lon], {icon: L.divIcon({className:'', html:
+      `<div style="color:#e6edf3;font:10px sans-serif;text-shadow:0 0 3px #000;white-space:nowrap">${i+1}</div>`,
+      iconAnchor:[-5,6]})}).addTo(gLabels);
+  });
+
+  L.marker([PTS[0].lat,PTS[0].lon], {title:'Start'}).addTo(gTrack).bindPopup('<b>START</b>');
+  L.marker([PTS.at(-1).lat,PTS.at(-1).lon], {title:'End'}).addTo(gTrack).bindPopup('<b>END</b>');
+
+  document.getElementById('lgmax').textContent = fmt(maxDev,1)+' m';
+  drawChart();
+}
+
+function select(i){
+  SEL = i;
+  document.querySelectorAll('#tbody tr').forEach(r=>r.classList.toggle('sel', +r.dataset.i === i));
+  const row = document.querySelector(`#tbody tr[data-i="${i}"]`);
+  if(row) row.scrollIntoView({block:'nearest'});
+  if(MARKERS[i]){ map.panTo(MARKERS[i].getLatLng()); MARKERS[i].openPopup(); }
+  drawChart();
+}
+
+/* ---------- deviation chart ---------- */
+const cv = document.getElementById('chart'), cx = cv.getContext('2d');
+function drawChart(){
+  const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W*dpr; cv.height = H*dpr; cx.setTransform(dpr,0,0,dpr,0,0);
+  cx.clearRect(0,0,W,H);
+  if(!DEV.length) return;
+  const max = Math.max(...DEV.map(Math.abs), 1e-6) * 1.15;
+  const X = i => i/(DEV.length-1||1)*(W-2)+1, Y = d => H/2 - d/max*(H/2-6);
+  cx.strokeStyle='#2a3441'; cx.beginPath(); cx.moveTo(0,H/2); cx.lineTo(W,H/2); cx.stroke();
+  if(THR>0){
+    cx.strokeStyle='rgba(248,81,73,.4)'; cx.setLineDash([4,3]);
+    [THR,-THR].forEach(t=>{ cx.beginPath(); cx.moveTo(0,Y(t)); cx.lineTo(W,Y(t)); cx.stroke(); });
+    cx.setLineDash([]);
+  }
+  cx.beginPath(); cx.moveTo(X(0),Y(DEV[0]));
+  DEV.forEach((d,i)=>cx.lineTo(X(i),Y(d)));
+  cx.lineTo(X(DEV.length-1),H/2); cx.lineTo(X(0),H/2); cx.closePath();
+  cx.fillStyle='rgba(76,154,255,.18)'; cx.fill();
+  cx.beginPath(); DEV.forEach((d,i)=> i?cx.lineTo(X(i),Y(d)):cx.moveTo(X(i),Y(d)));
+  cx.strokeStyle='#4c9aff'; cx.lineWidth=1.5; cx.stroke();
+  if(SEL>=0){
+    cx.strokeStyle='#fff'; cx.lineWidth=1;
+    cx.beginPath(); cx.moveTo(X(SEL),0); cx.lineTo(X(SEL),H); cx.stroke();
+  }
+}
+cv.addEventListener('mousemove', e=>{
+  if(!DEV.length) return;
+  const r = cv.getBoundingClientRect();
+  const i = Math.round((e.clientX-r.left)/r.width*(DEV.length-1));
+  document.getElementById('hint').textContent =
+    `#${i+1}  ${hms(PTS[i].time)}  dev ${DEV[i]>=0?'+':''}${fmt(DEV[i])} m`;
+});
+cv.addEventListener('click', e=>{
+  if(!DEV.length) return;
+  const r = cv.getBoundingClientRect();
+  select(Math.round((e.clientX-r.left)/r.width*(DEV.length-1)));
+});
+
+/* ---------- stats + table ---------- */
+function recompute(){
+  const mode = document.getElementById('basemode').value;
+  if(PTS.length >= 2){ const d = deviations(PTS, mode); DEV = d.dev; FOOT = d.foot; REF = d.ref; }
+  else { DEV = PTS.map(()=>0); FOOT = PTS.slice(); REF = []; }
+
+  const abs = DEV.map(Math.abs);
+  const maxAbs = abs.length ? Math.max(...abs) : 0;
+  const thrPct = +document.getElementById('thr').value;
+  THR = maxAbs * thrPct/100;
+  document.getElementById('thrv').textContent = fmt(THR,1)+' m';
+
+  let dist = 0;
+  for(let i=1;i<PTS.length;i++) dist += haversine(PTS[i-1], PTS[i]);
+  const spds = PTS.map(p=>p.spd).filter(v=>v!=null&&isFinite(v));
+  const mean = abs.length ? abs.reduce((a,b)=>a+b,0)/abs.length : 0;
+  const rms  = abs.length ? Math.sqrt(abs.reduce((a,b)=>a+b*b,0)/abs.length) : 0;
+  const flagged = abs.filter(a=>a>=THR && THR>0).length;
+  const t0 = PTS[0]?.time, t1 = PTS.at(-1)?.time;
+  const secs = (t)=> t&&t.length>=6 ? +t.slice(0,2)*3600 + +t.slice(2,4)*60 + parseFloat(t.slice(4)) : null;
+  const dur = (secs(t1)!=null&&secs(t0)!=null) ? Math.max(0, secs(t1)-secs(t0)) : null;
+
+  document.getElementById('stats').innerHTML = [
+    ['Fixes', PTS.length],
+    ['Path length', dist>1000 ? fmt(dist/1000,2)+' km' : fmt(dist,0)+' m'],
+    ['Duration', dur!=null ? new Date(dur*1000).toISOString().substr(11,8) : '–'],
+    ['Avg speed', spds.length ? fmt(spds.reduce((a,b)=>a+b,0)/spds.length,1)+' kn' : '–'],
+    ['Max speed', spds.length ? fmt(Math.max(...spds),1)+' kn' : '–'],
+    ['Straight dist', PTS.length>1 ? fmt(haversine(PTS[0],PTS.at(-1)),0)+' m' : '–'],
+    ['Max deviation', fmt(maxAbs,2)+' m'],
+    ['Mean deviation', fmt(mean,2)+' m'],
+    ['RMS deviation', fmt(rms,2)+' m'],
+    ['Flagged', flagged+' pts'],
+  ].map(([k,v])=>`<div class="stat"><b>${v}</b><span>${k}</span></div>`).join('');
+
+  document.getElementById('npts').textContent = PTS.length;
+  document.getElementById('tbody').innerHTML = PTS.map((p,i)=>
+    `<tr data-i="${i}"><td>${i+1}</td><td>${hms(p.time)||'–'}</td>`+
+    `<td>${p.lat.toFixed(5)}</td><td>${p.lon.toFixed(5)}</td>`+
+    `<td style="color:${devColor(Math.abs(DEV[i]),maxAbs)}">${DEV[i]>=0?'+':''}${fmt(DEV[i])}</td>`+
+    `<td>${fmt(p.spd,1)}</td></tr>`).join('');
+  document.querySelectorAll('#tbody tr').forEach(r=>{
+    r.onclick = ()=>select(+r.dataset.i);
+    r.onmouseenter = ()=>{ const m = MARKERS[+r.dataset.i]; if(m) m.setStyle({radius:8}); };
+    r.onmouseleave = ()=>{ const m = MARKERS[+r.dataset.i];
+      if(m) m.setStyle({radius: Math.abs(DEV[+r.dataset.i])>=THR?6:4}); };
+  });
+  render();
+}
+
+function load(text, name){
+  const {pts, sentences, bad} = parseNMEA(text);
+  const w = document.getElementById('parsewarn');
+  if(!pts.length){
+    w.innerHTML = `<div class="warnbox">No valid position fixes found in ${sentences} NMEA sentences.
+      Supported: GGA, RMC, GLL (any talker id).</div>`;
+    return;
+  }
+  w.innerHTML = bad ? `<div class="warnbox">Loaded <b>${pts.length}</b> fixes from ${name}.
+      ${bad} sentence(s) skipped — bad checksum.</div>`
+    : `<div class="warnbox" style="background:#12281a;border-color:#1f6f34;color:#7ee787">
+      Loaded <b>${pts.length}</b> fixes from ${name}.</div>`;
+  PTS = pts; SEL = -1;
+  recompute();
+  map.fitBounds(L.latLngBounds(PTS.map(p=>[p.lat,p.lon])).pad(0.15));
+}
+
+/* ---------- input wiring ---------- */
+const fileInput = document.getElementById('file'), drop = document.getElementById('drop');
+drop.onclick = ()=>fileInput.click();
+fileInput.onchange = e=>{ const f = e.target.files[0]; if(f) f.text().then(t=>load(t, f.name)); };
+['dragenter','dragover'].forEach(ev=>drop.addEventListener(ev, e=>{e.preventDefault();drop.classList.add('over')}));
+['dragleave','drop'].forEach(ev=>drop.addEventListener(ev, e=>{e.preventDefault();drop.classList.remove('over')}));
+drop.addEventListener('drop', e=>{ const f = e.dataTransfer.files[0]; if(f) f.text().then(t=>load(t, f.name)); });
+document.body.addEventListener('dragover', e=>e.preventDefault());
+document.body.addEventListener('drop', e=>{
+  e.preventDefault(); const f = e.dataTransfer.files[0]; if(f) f.text().then(t=>load(t, f.name)); });
+
+document.getElementById('sample').onclick = ()=>
+  fetch('sample.nmea').then(r=>{ if(!r.ok) throw 0; return r.text(); })
+    .then(t=>load(t,'sample.nmea'))
+    .catch(()=>{ document.getElementById('parsewarn').innerHTML =
+      `<div class="warnbox">sample.nmea couldn't be fetched — open this page over http://
+       (see README) or just drop your file above.</div>`; });
+
+document.getElementById('paste').onclick = ()=>{
+  const t = prompt('Paste NMEA sentences (one per line):');
+  if(t) load(t, 'pasted text');
+};
+
+const toggle = (id, layer) => {
+  const b = document.getElementById(id);
+  b.onclick = ()=>{ b.classList.toggle('on');
+    b.classList.contains('on') ? layer.addTo(map) : map.removeLayer(layer); };
+};
+toggle('tLine', gTrack); toggle('tPts', gPts); toggle('tBase', gBase);
+toggle('tDevLines', gRays); toggle('tLabels', gLabels);
+
+document.getElementById('basemode').onchange = recompute;
+document.getElementById('thr').oninput = recompute;
+document.getElementById('fit').onclick = ()=>{ if(PTS.length)
+  map.fitBounds(L.latLngBounds(PTS.map(p=>[p.lat,p.lon])).pad(0.15)); };
+addEventListener('resize', drawChart);
+
+/* ---------- stop / loiter detection ----------
+   Ground speed is derived from position deltas rather than the RMC speed field,
+   because many loggers emit a constant or stale speed. A "stop" is a run of
+   fixes moving slower than 25% of the track's median speed. */
+const gStops = L.layerGroup().addTo(map);
+function findStops(){
+  gStops.clearLayers();
+  const box = document.getElementById('stoplist');
+  if(PTS.length < 10){ box.innerHTML = ''; return; }
+  const step = PTS.slice(1).map((p,i)=>haversine(PTS[i], p));
+  const med = [...step].sort((a,b)=>a-b)[step.length>>1];
+  const lim = Math.max(0.5, med * 0.25);
+  const runs = [];
+  for(let i=0;i<step.length;){
+    if(step[i] < lim){
+      let j = i; while(j < step.length && step[j] < lim) j++;
+      // j may land one past the last step; clamp so PTS[b+1] stays in range
+      if(j - i >= 5) runs.push([i, Math.min(j, step.length - 1)]);
+      i = j;
+    } else i++;
+  }
+  if(!runs.length){ box.innerHTML =
+    `<div style="color:var(--dim);font-size:11px;margin-top:8px">No stops detected
+     (median speed ${med.toFixed(1)} m/s, threshold ${lim.toFixed(1)} m/s).</div>`; return; }
+
+  box.innerHTML = `<div class="lbl" style="margin:10px 0 0">${runs.length} stop(s) detected</div>` +
+    runs.map(([a,b],k)=>{
+      const seg = PTS.slice(a, b+2);
+      const lat = seg.reduce((s,p)=>s+p.lat,0)/seg.length;
+      const lon = seg.reduce((s,p)=>s+p.lon,0)/seg.length;
+      const secs = b - a + 1;
+      L.marker([lat,lon], {icon: L.divIcon({className:'', iconSize:[26,26], iconAnchor:[13,13],
+        html:`<div class="pin" style="background:#f85149;width:26px;height:26px;font-size:11px;font-weight:700">S${k+1}</div>`})})
+        .addTo(gStops)
+        .bindPopup(`<b>STOP ${k+1}</b><br>fixes #${a+1}–#${b+2}<br>`+
+          `${hms(PTS[a].time)} → ${hms(PTS[b+1].time)}<br>duration ${secs}s<br>`+
+          `${lat.toFixed(6)}, ${lon.toFixed(6)}`);
+      L.circle([lat,lon], {radius:120, color:'#f85149', weight:1.5, fillOpacity:.08}).addTo(gStops);
+      return `<div class="poi" data-lat="${lat}" data-lon="${lon}">`+
+        `<span>⏹</span><span class="nm">Stop ${k+1} · fix #${a+1} · ${hms(PTS[a].time)}</span>`+
+        `<span class="ds">${secs}s</span></div>`;
+    }).join('');
+  box.querySelectorAll('.poi').forEach(el => el.onclick = ()=>
+    map.setView([+el.dataset.lat, +el.dataset.lon], 16));
+}
+document.getElementById('findstops').onclick = findStops;
+
+/* ---------- nearby places (Overpass / OpenStreetMap) ---------- */
+const CATS = [
+  {id:'food',   ic:'🍽️', c:'#f85149', label:'Food & drink',
+   f:['nw[amenity~"^(restaurant|cafe|fast_food|bar|pub|biergarten|ice_cream|food_court)$"]']},
+  {id:'shop',   ic:'🛍️', c:'#bc8cff', label:'Shops',
+   f:['nw[shop]']},
+  {id:'stay',   ic:'🛏️', c:'#db61a2', label:'Hotels',
+   f:['nw[tourism~"^(hotel|hostel|guest_house|motel|apartment|chalet)$"]']},
+  {id:'see',    ic:'🏛️', c:'#d29922', label:'Attractions',
+   f:['nw[tourism~"^(attraction|museum|viewpoint|artwork|gallery|zoo|theme_park|aquarium)$"]',
+      'nw[historic]']},
+  {id:'park',   ic:'🌳', c:'#3fb950', label:'Parks & leisure',
+   f:['nw[leisure~"^(park|garden|playground|sports_centre|pitch|swimming_pool|beach_resort)$"]',
+      'nw[natural=beach]']},
+  {id:'transit',ic:'🚉', c:'#4c9aff', label:'Transport',
+   f:['nw[public_transport=station]','nwr[railway~"^(station|tram_stop|subway_entrance)$"]',
+      'nw[amenity~"^(bus_station|ferry_terminal|taxi|parking|bicycle_rental)$"]']},
+  {id:'health', ic:'⚕️', c:'#7ee787', label:'Health',
+   f:['nw[amenity~"^(hospital|clinic|pharmacy|doctors|dentist)$"]']},
+  {id:'money',  ic:'🏧', c:'#58a6ff', label:'Banks & ATMs',
+   f:['nw[amenity~"^(bank|atm|bureau_de_change|post_office)$"]']},
+  {id:'fuel',   ic:'⛽', c:'#ff9e64', label:'Fuel & EV',
+   f:['nw[amenity~"^(fuel|charging_station)$"]']},
+  {id:'public', ic:'🏢', c:'#8b98a5', label:'Public services',
+   f:['nw[amenity~"^(police|fire_station|townhall|library|school|university|college|courthouse|community_centre|toilets|drinking_water|place_of_worship)$"]']},
+];
+const ACTIVE = new Set(['food']);
+const gPoi = L.layerGroup().addTo(map);
+let POIS = [];
+
+document.getElementById('cats').innerHTML = CATS.map(c =>
+  `<div class="chip${ACTIVE.has(c.id)?' on':''}" data-id="${c.id}">${c.ic} ${c.label}</div>`).join('');
+document.querySelectorAll('#cats .chip').forEach(el => el.onclick = () => {
+  const id = el.dataset.id;
+  ACTIVE.has(id) ? ACTIVE.delete(id) : ACTIVE.add(id);
+  el.classList.toggle('on', ACTIVE.has(id));
+});
+const radEl = document.getElementById('rad');
+radEl.oninput = () => document.getElementById('radv').textContent = radEl.value + ' m';
+
+/* thin the track so the per-POI distance loop stays cheap */
+function thin(pts, step){
+  const out = [pts[0]];
+  for(const p of pts) if(haversine(out.at(-1), p) >= step) out.push(p);
+  if(out.at(-1) !== pts.at(-1)) out.push(pts.at(-1));
+  return out;
+}
+let TRACK_THIN = [];
+function distToTrack(lat, lon){
+  let best = Infinity;
+  for(const p of TRACK_THIN){ const d = haversine(p, {lat, lon}); if(d < best) best = d; }
+  return best;
+}
+
+/* Overpass chokes on a long `around:` coordinate list, so we ask for a bounding
+   box (cheap, index-backed) and filter to the radius ourselves. */
+const MIRRORS = ['https://overpass-api.de/api/interpreter',
+                 'https://overpass.kumi.systems/api/interpreter'];
+async function overpass(body, stat){
+  let lastErr;
+  for(const url of MIRRORS){
+    try{
+      const res = await fetch(url, {method:'POST', body:'data=' + encodeURIComponent(body),
+        headers:{'Content-Type':'application/x-www-form-urlencoded'}});
+      if(res.status === 429 || res.status === 504){ lastErr = new Error('HTTP '+res.status);
+        stat.textContent = 'Server busy, trying a mirror…'; continue; }
+      if(!res.ok) throw new Error('HTTP ' + res.status);
+      return await res.json();
+    }catch(e){ lastErr = e; }
+  }
+  throw lastErr;
+}
+
+async function searchPOI(){
+  const stat = document.getElementById('poistat');
+  if(!ACTIVE.size){ stat.textContent = 'Select at least one category.'; return; }
+  const scope = document.getElementById('poiscope').value;
+  const r = +radEl.value;
+  let bbox, filterRadius = null;
+  if(scope === 'view'){
+    const b = map.getBounds();
+    bbox = [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()];
+  } else {
+    if(!PTS.length){ stat.textContent = 'Load an NMEA file first.'; return; }
+    let set;
+    if(scope === 'sel'){
+      if(SEL < 0){ stat.textContent = 'Click a fix on the map or in the list first.'; return; }
+      set = [PTS[SEL]];
+    } else set = PTS;
+    const dLat = r / 111320, lats = set.map(p=>p.lat), lons = set.map(p=>p.lon);
+    const dLon = r / (111320 * Math.cos(lats[0] * Math.PI/180));
+    bbox = [Math.min(...lats)-dLat, Math.min(...lons)-dLon,
+            Math.max(...lats)+dLat, Math.max(...lons)+dLon];
+    TRACK_THIN = thin(set, Math.max(25, r/8));
+    filterRadius = r;
+  }
+  const bb = '(' + bbox.map(v=>v.toFixed(5)).join(',') + ')';
+  const body = `[out:json][timeout:90];(` +
+    CATS.filter(c=>ACTIVE.has(c.id)).flatMap(c=>c.f).map(f=>f+bb+';').join('') +
+    `);out center tags 800;`;
+
+  stat.textContent = 'Searching OpenStreetMap…';
+  document.getElementById('poigo').disabled = true;
+  try{
+    const json = await overpass(body, stat);
+    POIS = json.elements.map(e=>{
+      const lat = e.lat ?? e.center?.lat, lon = e.lon ?? e.center?.lon;
+      if(lat == null) return null;
+      const t = e.tags || {};
+      const cat = CATS.find(c => c.f.some(f => matchTag(f, t))) || CATS.at(-1);
+      return {lat, lon, tags:t, cat,
+        name: t.name || t.brand || t.operator ||
+              (t.amenity||t.shop||t.tourism||t.leisure||t.railway||'place').replace(/_/g,' '),
+        kind: (t.cuisine||t.amenity||t.shop||t.tourism||t.leisure||t.railway||t.historic||'').replace(/[_;]/g,' '),
+        dist: filterRadius != null ? distToTrack(lat, lon) : 0,
+        id: e.type + '/' + e.id};
+    }).filter(Boolean);
+    const raw = POIS.length;
+    if(filterRadius != null) POIS = POIS.filter(p => p.dist <= filterRadius);
+    // de-duplicate a node + its enclosing way for the same venue
+    const seen = new Set();
+    POIS = POIS.filter(p=>{
+      const k = p.name + '|' + p.lat.toFixed(4) + '|' + p.lon.toFixed(4);
+      if(seen.has(k)) return false; seen.add(k); return true;
+    }).sort((a,b)=>a.dist-b.dist);
+    stat.textContent = `${POIS.length} place(s) within ${filterRadius ?? '—'} m` +
+      (raw >= 800 ? ' — result cap hit, zoom in or drop a category.' : '.');
+    renderPOI();
+  }catch(err){
+    stat.innerHTML = `<span style="color:var(--bad)">Search failed: ${err.message}.</span>
+      Overpass is a free public service and rate-limits — wait a few seconds and retry.`;
+  }finally{ document.getElementById('poigo').disabled = false; }
+}
+
+/* cheap tag-filter matcher so each result lands in the right category */
+function matchTag(filter, tags){
+  const m = filter.match(/\[([a-z_:]+)(?:([~=])"?([^\]"]*)"?)?\]/);
+  if(!m) return false;
+  const [, key, op, val] = m;
+  if(!(key in tags)) return false;
+  if(!op) return true;
+  return op === '=' ? tags[key] === val : new RegExp(val).test(tags[key]);
+}
+
+function renderPOI(){
+  gPoi.clearLayers();
+  POIS.forEach((p, i) => {
+    const m = L.marker([p.lat, p.lon], {icon: L.divIcon({className:'', iconSize:[22,22],
+      iconAnchor:[11,11], html:`<div class="pin" style="background:${p.cat.c}">${p.cat.ic}</div>`})}).addTo(gPoi);
+    const t = p.tags;
+    const addr = [t['addr:housenumber'], t['addr:street'], t['addr:city']].filter(Boolean).join(' ');
+    m.bindPopup(
+      `<b>${esc(p.name)}</b><br>${esc(p.cat.label)}${p.kind?' · '+esc(p.kind):''}<br>`+
+      (addr ? esc(addr)+'<br>' : '') +
+      (t.opening_hours ? 'hours: '+esc(t.opening_hours)+'<br>' : '') +
+      (t.phone||t['contact:phone'] ? 'tel: '+esc(t.phone||t['contact:phone'])+'<br>' : '') +
+      (t.website||t['contact:website'] ? `<a href="${esc(t.website||t['contact:website'])}" target="_blank" rel="noopener noreferrer">website</a><br>` : '') +
+      `${p.dist.toFixed(0)} m from track<br>`+
+      `<a href="https://www.openstreetmap.org/${p.id}" target="_blank" rel="noopener noreferrer">view on OSM</a>`);
+    p._m = m;
+  });
+  document.getElementById('poilist').innerHTML = POIS.slice(0, 200).map((p, i) =>
+    `<div class="poi" data-i="${i}"><span>${p.cat.ic}</span>`+
+    `<span class="nm">${esc(p.name)}${p.kind?` <span style="color:var(--dim)">· ${esc(p.kind)}</span>`:''}</span>`+
+    `<span class="ds">${p.dist.toFixed(0)} m</span></div>`).join('');
+  document.querySelectorAll('#poilist .poi').forEach(el => el.onclick = () => {
+    const p = POIS[+el.dataset.i];
+    map.setView([p.lat, p.lon], Math.max(map.getZoom(), 16));
+    p._m.openPopup();
+  });
+}
+const esc = s => String(s).replace(/[<>&"]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
+
+document.getElementById('poigo').onclick = searchPOI;
+document.getElementById('poiclr').onclick = ()=>{
+  POIS = []; gPoi.clearLayers();
+  document.getElementById('poilist').innerHTML = '';
+  document.getElementById('poistat').textContent = 'Cleared.';
+};
+
+/* ---------- exports ---------- */
+function save(name, text, type){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], {type}));
+  a.download = name; a.click(); URL.revokeObjectURL(a.href);
+}
+document.getElementById('expCsv').onclick = ()=> save('track.csv',
+  'index,time,lat,lon,deviation_m,speed_kn,course_deg,alt_m,hdop,sats\n' +
+  PTS.map((p,i)=>[i+1,p.time,p.lat.toFixed(7),p.lon.toFixed(7),DEV[i].toFixed(3),
+    p.spd??'',p.crs??'',p.alt??'',p.hdop??'',p.sats??''].join(',')).join('\n'), 'text/csv');
+
+document.getElementById('expGeo').onclick = ()=> save('track.geojson', JSON.stringify({
+  type:'FeatureCollection', features:[
+    {type:'Feature', properties:{name:'track'},
+     geometry:{type:'LineString', coordinates:PTS.map(p=>[p.lon,p.lat])}},
+    ...PTS.map((p,i)=>({type:'Feature',
+      properties:{index:i+1, time:p.time, deviation_m:+DEV[i].toFixed(3), speed_kn:p.spd},
+      geometry:{type:'Point', coordinates:[p.lon,p.lat]}}))]}, null, 1), 'application/geo+json');
+
+document.getElementById('expGpx').onclick = ()=> save('track.gpx',
+  `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="NMEA Track Mapper">\n<trk><name>track</name><trkseg>\n` +
+  PTS.map(p=>`<trkpt lat="${p.lat.toFixed(7)}" lon="${p.lon.toFixed(7)}">` +
+    (p.alt!=null&&isFinite(p.alt)?`<ele>${p.alt}</ele>`:'') + `</trkpt>`).join('\n') +
+  `\n</trkseg></trk>\n</gpx>`, 'application/gpx+xml');
+
+/* autoload sample when served over http */
+if(location.protocol.startsWith('http')) document.getElementById('sample').click();
+</script>
+</body>
+</html>
