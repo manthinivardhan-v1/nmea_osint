@@ -85,7 +85,6 @@
     <div id="drop">Drop a <b>.nmea / .log / .txt</b> file here<br><span style="font-size:11px">or click to browse</span></div>
     <input type="file" id="file" accept=".nmea,.log,.txt,.gps,.csv" hidden>
     <div class="row" style="margin-top:8px">
-      <button id="sample">Load sample.nmea</button>
       <button id="paste">Paste text…</button>
     </div>
     <div id="parsewarn"></div>
@@ -502,13 +501,6 @@ document.body.addEventListener('dragover', e=>e.preventDefault());
 document.body.addEventListener('drop', e=>{
   e.preventDefault(); const f = e.dataTransfer.files[0]; if(f) f.text().then(t=>load(t, f.name)); });
 
-document.getElementById('sample').onclick = ()=>
-  fetch('sample.nmea').then(r=>{ if(!r.ok) throw 0; return r.text(); })
-    .then(t=>load(t,'sample.nmea'))
-    .catch(()=>{ document.getElementById('parsewarn').innerHTML =
-      `<div class="warnbox">sample.nmea couldn't be fetched — open this page over http://
-       (see README) or just drop your file above.</div>`; });
-
 document.getElementById('paste').onclick = ()=>{
   const t = prompt('Paste NMEA sentences (one per line):');
   if(t) load(t, 'pasted text');
@@ -779,9 +771,6 @@ document.getElementById('expGpx').onclick = ()=> save('track.gpx',
   PTS.map(p=>`<trkpt lat="${p.lat.toFixed(7)}" lon="${p.lon.toFixed(7)}">` +
     (p.alt!=null&&isFinite(p.alt)?`<ele>${p.alt}</ele>`:'') + `</trkpt>`).join('\n') +
   `\n</trkseg></trk>\n</gpx>`, 'application/gpx+xml');
-
-/* autoload sample when served over http */
-if(location.protocol.startsWith('http')) document.getElementById('sample').click();
 </script>
 </body>
 </html>

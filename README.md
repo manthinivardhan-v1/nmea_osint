@@ -2,16 +2,19 @@
 
 Single-file web app that turns a raw NMEA log into a map with deviation analysis.
 
+Drag a `.nmea` / `.log` / `.txt` file onto the drop zone, or paste sentences
+directly. Nothing is uploaded — parsing and all analysis run in your browser.
+
 ## Run
 
-```bash
-cd ~/Downloads/nmea-mapper
-python3 -m http.server 8777
-# open http://localhost:8777
-```
+Open `index.html` in a browser. That's it — there is no build step and no
+server required.
 
-A server is needed only so `sample.nmea` can auto-load. Opening `index.html`
-directly by double-click also works — just drag your file onto the drop zone.
+To serve it locally instead:
+
+```bash
+python3 -m http.server 8777   # then open http://localhost:8777
+```
 
 ## Deploy
 
@@ -30,8 +33,8 @@ vercel        # preview deployment
 vercel --prod # production
 ```
 
-`vercel.json` only sets the MIME type for `sample.nmea` and disables caching on
-`index.html`; the deploy works without it.
+`vercel.json` only disables caching on `index.html`; the deploy works without
+it.
 
 Note that the map tiles and the Overpass "Nearby places" queries are fetched
 from third-party services at runtime, so the deployed page needs outbound
@@ -88,7 +91,9 @@ so the query asks for the track's bounding box — which is index-backed and fas
 and the radius filter is applied client-side against a thinned copy of the track.
 Two Overpass mirrors are tried in order if the first is busy or rate-limited.
 
-## Your sample
+## Privacy
 
-`coordinates.nmea` → 719 fixes over 11m58s near Marseille, 13.03 km travelled
-vs 9224 m straight-line, max deviation 1818.65 m from the chord.
+Your track never leaves your browser — the file is read locally and all parsing,
+deviation and stop analysis run client-side. The only outbound requests are map
+tiles and, if you use *Nearby places*, an Overpass query containing the searched
+bounding box.
